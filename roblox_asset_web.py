@@ -34,8 +34,11 @@ from roblox_mesh import convert, extra_files
 PORT = 47651  # 8765 benutzt das Blender-MCP-Addon, dann landeten Browser und Plugin bei Blender.
 DOWNLOADS = Path(__file__).with_name("downloads")
 ASSET_TYPES = {1: "Image", 2: "T-Shirt", 3: "Audio", 4: "Mesh", 8: "Hat", 10: "Model", 11: "Shirt", 12: "Pants",
-               13: "Decal", 24: "Animation", 38: "Plugin", 40: "MeshPart", 41: "Hair", 42: "Face", 43: "Neck",
-               44: "Shoulder", 45: "Front", 46: "Back", 47: "Waist", 61: "Emote", 62: "Video"}
+               13: "Decal", 17: "Head", 18: "Face", 19: "Gear", 24: "Animation", 38: "Plugin", 40: "MeshPart",
+               41: "Hair", 42: "Face Accessory", 43: "Neck", 44: "Shoulder", 45: "Front", 46: "Back", 47: "Waist",
+               57: "Ear", 58: "Eye", 61: "Emote", 62: "Video", 64: "Layered T-Shirt", 65: "Layered Shirt",
+               66: "Layered Pants", 67: "Jacket", 68: "Sweater", 69: "Shorts", 70: "Left Shoe", 71: "Right Shoe",
+               72: "Dress Skirt", 76: "Eyebrow", 77: "Eyelash", 79: "Dynamic Head"}
 
 
 @lru_cache(maxsize=4096)
@@ -320,7 +323,7 @@ def wrapper_parts(asset_id, data, place=None):
         return []
     if asset_details(asset_id).get("AssetTypeId") not in CATALOG_WRAPPERS:
         return []
-    item = safe_name(asset_info(asset_id)[0]) or asset_id
+    item = (safe_name(asset_info(asset_id)[0]) or asset_id) + wear_tag(asset_id)
     inner = [i for i in ids_in_model(data) if i != asset_id][:10]
     out = []
     for inner_id, inner_data, err in fetch_many(inner, load_cookie(), place):
@@ -328,6 +331,8 @@ def wrapper_parts(asset_id, data, place=None):
             continue
         ext = guess_ext(inner_data)
         kind = {"mesh": "Mesh", "png": "Textur", "jpg": "Textur"}.get(ext, "Teil")
+        if kind == "Textur" and asset_details(asset_id).get("AssetTypeId") in (2, 11, 12):
+            kind = "Template"  # Kleidungsbild von Shirt, Pants oder T-Shirt (585x559)
         name = f"{item} - {kind} ({inner_id}).{ext}"
         out.append((name, inner_data))
         out += extra_files(inner_data, name)
@@ -358,10 +363,19 @@ def zip_results(results, first=(), place=None):
     return buf.getvalue(), ok
 
 
+def wear_tag(asset_id):
+    """Bei Kleidung und Accessoires der Roblox-Typ als " [Back]", " [Waist]" usw. für den Dateinamen, sonst "".
+    So sieht man (und jede KI) am Namen, wo das Teil getragen wird."""
+    kind = asset_details(asset_id).get("AssetTypeId")
+    return f" [{ASSET_TYPES.get(kind, kind)}]" if kind in CATALOG_WRAPPERS else ""
+
+
 def file_name(asset_id, data, name=None):
     if name is None:
         name, _ = asset_info(asset_id)
     name = re.sub(r'[\\/:*?"<>|]+', "", name).strip()[:60]
+    if name:
+        name += wear_tag(asset_id)
     return f"{name} ({asset_id}).{guess_ext(data)}" if name else f"{asset_id}.{guess_ext(data)}"
 
 
