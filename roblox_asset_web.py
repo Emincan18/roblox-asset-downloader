@@ -307,7 +307,34 @@ def thumbnail(asset_id):
         return None
 
 
-def zip_results(results, first=()):
+# Kleidung und Accessoires liefert Roblox als kleine .rbxm(x): ein Accessory mit Mesh- und Textur-ID oder ein
+# Shirt/Pants mit der Bild-ID. Die eigentlichen Dateien stecken darin und werden mitgeladen.
+CATALOG_WRAPPERS = {2, 8, 11, 12, 17, 18, 19, 41, 42, 43, 44, 45, 46, 47, 57, 58,
+                    64, 65, 66, 67, 68, 69, 70, 71, 72, 76, 77, 79}
+
+
+def wrapper_parts(asset_id, data, place=None):
+    """Teile eines Kleidungsstücks oder Accessoires: [(dateiname, bytes)], Meshes zusätzlich als OBJ/GLB.
+    Leer für alles andere (Models, Animationen, einzelne Bilder)."""
+    if guess_ext(data) not in ("rbxm", "rbxmx"):
+        return []
+    if asset_details(asset_id).get("AssetTypeId") not in CATALOG_WRAPPERS:
+        return []
+    item = safe_name(asset_info(asset_id)[0]) or asset_id
+    inner = [i for i in ids_in_model(data) if i != asset_id][:10]
+    out = []
+    for inner_id, inner_data, err in fetch_many(inner, load_cookie(), place):
+        if err:
+            continue
+        ext = guess_ext(inner_data)
+        kind = {"mesh": "Mesh", "png": "Textur", "jpg": "Textur"}.get(ext, "Teil")
+        name = f"{item} - {kind} ({inner_id}).{ext}"
+        out.append((name, inner_data))
+        out += extra_files(inner_data, name)
+    return out
+
+
+def zip_results(results, first=(), place=None):
     """ZIP aus (id, data, err)-Ergebnissen plus report.csv; Meshes zusätzlich als OBJ und GLB.
     first: (name, bytes)-Paare, die vorne in die ZIP kommen (z. B. das Model selbst). Gibt (bytes, ok)."""
     buf, report = io.BytesIO(), io.StringIO()
@@ -323,8 +350,8 @@ def zip_results(results, first=()):
                 continue
             name = file_name(asset_id, data, asset_info(asset_id)[0])
             z.writestr(name, data)
-            for extra, extra_data in extra_files(data, name):  # Meshes zusätzlich als OBJ und GLB
-                z.writestr(extra, extra_data)
+            for extra, extra_data in extra_files(data, name) + wrapper_parts(asset_id, data, place):
+                z.writestr(extra, extra_data)  # Meshes als OBJ/GLB, bei Kleidung die Teile darin
             w.writerow([asset_id, "ok", name])
             ok += 1
         z.writestr("report.csv", "\ufeff" + report.getvalue())  # BOM, damit Excel Umlaute erkennt
@@ -429,7 +456,7 @@ class Handler(BaseHTTPRequestHandler):
                 zip_name = file_name(ids[0], results[0][1], asset_info(ids[0])[0]).rsplit(".", 1)[0] + ".zip"
             else:
                 zip_name = f"roblox-assets-{len(results)}.zip"
-            body, ok = zip_results(results)
+            body, ok = zip_results(results, place=place)
             self.send(200, body, "application/zip", zip_name, {"X-Result": f"{ok}/{len(results)}"})
         elif url.path == "/api/plugin-upload":
             # Plugin: Bild, Animation, Sound oder Mesh unter eigenem Namen neu hochladen (Studio selbst darf das nicht).
@@ -520,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.plugin_save(ids, place, urllib.parse.parse_qs(url.query).get("folder", [""])[0])
         if not ids:
             return self.error(400, "Keine gültigen Asset-IDs gefunden.")
-        body, ok = zip_results(fetch_many(ids, load_cookie(), place))
+        body, ok = zip_results(fetch_many(ids, load_cookie(), place), place=place)
         self.send(200, body, "application/zip", f"roblox-assets-{ok}.zip", {"X-Result": f"{ok}/{len(ids)}"})
 
     def plugin_bulk(self, ids):
@@ -550,7 +577,7 @@ class Handler(BaseHTTPRequestHandler):
                 target = file_name(asset_id, data, name)
                 (out / target).write_bytes(data)
                 files[asset_id] = [target]
-                for extra, extra_data in extra_files(data, target):  # Meshes zusätzlich als OBJ und GLB
+                for extra, extra_data in extra_files(data, target) + wrapper_parts(asset_id, data, place):
                     (out / extra).write_bytes(extra_data)
                     files[asset_id].append(extra)
         # files: welche Datei(en) zu welcher ID gehören, damit das Plugin eine model.json mit echten Dateinamen schreibt
